@@ -33,14 +33,11 @@ items = [
 print("Фрукты через каррирование:")
 print(filter_by("category")("fruit")(items))
 
-filter_fruits = partial(filter_by_category, "fruit")  # Фиксируем ещё и значение.
 print("\nФрукты через partial:")
-print(filter_fruits(items))
+print(partial(filter_by_category, "fruit")(items))
 
 numbers = [1, 6, 8, 2, 9]
-over_five = greater_than(5)  # Готовая функция проверки x > 5.
-print("\nЧисла больше пяти:")
-print(list(filter(over_five, numbers)))  # filter отбирает, list собирает список.
+print(list(filter(greater_than(5), numbers))) # filter отбирает, list собирает список.
 
 
 # Уровень 4. Рефлексия:
