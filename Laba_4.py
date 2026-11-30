@@ -1,51 +1,56 @@
-from functools import partial  # Фиксирует часть аргументов функции.
+from functools import partial
 
 
-# Уровень 1. Каррирование: ключ → значение → список.
-# lambda создаёт короткую функцию без def.
-# Чистая: зависит от аргументов, исходные список и словари не меняет.
-filter_by = lambda key: lambda value: lambda items: [
-    item for item in items if key in item and item[key] == value  # Без ключа — пропуск.
-]
+# Уровень 1. Каррирование, возвращающее ГЕНЕРАТОР.
+# Генератор — это и есть отложенное действие: тело цикла
+# не выполняется, пока по нему не начнут итерироваться.
+def filter_by(key):
+    def by_value(value):
+        def by_items(items):
+            for item in items:
+                if key in item and item[key] == value:
+                    yield item          # <-- отложенное действие
+        return by_items
+    return by_value
 
 
-# Уровень 2. partial фиксирует ключ category.
-# Обёртка передаёт три аргумента в цепочку filter_by.
-# Чистая: вызывает чистую filter_by с заранее заданным ключом.
+# Уровень 2. partial фиксирует ключ, вызов отложен до появления value/items.
 filter_by_category = partial(
     lambda key, value, items: filter_by(key)(value)(items),
     "category",
 )
 
 
-# Уровень 3. Сначала задаём порог, потом передаём число.
-# Чистая: только сравнивает числа, не меняя данные и внешнее состояние.
+# Уровень 3. Предикат, который сам по себе — отложенное сравнение.
 greater_than = lambda threshold: lambda x: x > threshold
 
 
-# Проверка работы. Вывод находится за пределами чистых функций.
+# ---------- Демонстрация: работа НЕ выполняется при создании ----------
 items = [
-    {"name": "apple", "category": "fruit"},
+    {"name": "apple",  "category": "fruit"},
     {"name": "carrot", "category": "vegetable"},
     {"name": "banana", "category": "fruit"},
 ]
 
-print("Фрукты через каррирование:")
-print(filter_by("category")("fruit")(items))
 
-print("\nФрукты через partial:")
-print(partial(filter_by_category, "fruit")(items))
+# 1. Создаём отложенное действие — ничего не считается
+deferred_fruits = filter_by("category")("fruit")(items)
 
+print("Тип отложенного действия:", type(deferred_fruits).__name__)  # generator
+print("До итерации список items ещё не читался")
+
+
+# 2. Только теперь форсируем — вот здесь выполняется работа
+print("Фрукты:", list(deferred_fruits))
+
+
+# 3. То же через partial: сначала фиксируем value, потом уже items
+deferred_by_partial = partial(filter_by_category, "fruit")(items)
+print("Через partial:", list(deferred_by_partial))
+
+
+# 4. Ленивый filter: итератор создан, но прохода нет
 numbers = [1, 6, 8, 2, 9]
-print(list(filter(greater_than(5), numbers))) # filter отбирает, list собирает список.
-
-
-# Уровень 4. Рефлексия:
-# Каррирование позволяет задать часть аргументов заранее и переиспользовать
-# полученную функцию. Например, over_five подходит для разных списков чисел.
-# Без каррирования тоже можно: передавать все аргументы при каждом вызове
-# или сразу написать условие отбора в lambda.
-# partial также фиксирует аргументы, но может работать с обычными функциями,
-# принимающими несколько аргументов сразу.
-# Функции создают новые списки, не меняют исходные данные и не делают вывод.
-# При одинаковых аргументах результат одинаковый; пустой список даёт [].
+lazy_numbers = filter(greater_than(5), numbers)   # ни одного сравнения
+print("Тип filter:", type(lazy_numbers).__name__)  # filter
+print("Числа > 5:", list(lazy_numbers))           # только здесь пошёл проход
