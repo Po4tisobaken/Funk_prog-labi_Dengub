@@ -1,10 +1,12 @@
 from dataclasses import dataclass  # Создаёт контейнер и сравнение по значению.
+from functools import partial  # Связывает аргумент, не вызывая функцию.
 from typing import Callable, Generic, Optional, TypeVar
 
 
 # Уровень 1. map извлекает сумму из каждого заказа.
 # Чистая: создаёт новый список, не меняя исходные заказы.
 def get_order_totals(orders: list[dict]) -> list[float]:
+    # Встроенный map ленивый, но list сразу вычисляет все его элементы.
     return list(map(lambda order: order["total"], orders))
 
 
@@ -19,6 +21,7 @@ class OptionalBox(Generic[T]):
 
     # Callable[[T], U] — функция, принимающая T и возвращающая U.
     # Чистый map при чистой func: возвращает новую коробку без изменения старой.
+    # Сам метод выполняется сразу; отложенный вызов создаём через bind_first ниже.
     def map(self, func: Callable[[T], U]) -> "OptionalBox[U]":
         if self.value is None:  # Проверяем отсутствие, а не ложность значения.
             return OptionalBox(None)
@@ -34,6 +37,14 @@ def find_order_by_id(orders: list[dict], order_id: int) -> Optional[dict]:
     return OptionalBox(found).map(lambda order: order.copy()).value
 
 
+# Явно связываем один аргумент: (связанный аргумент, следующее действие).
+# Чистая: только создаёт кортеж и partial, не запускает fn.
+# fn — исходная функция, arg — её первый аргумент.
+def bind_first(fn, arg):
+    # В кортеже: [0] — аргумент, [1] — функция с уже связанным аргументом.
+    return arg, partial(fn, arg)
+
+
 # Проверка работы. Вывод находится за пределами чистых функций.
 # Заказы имеют поля id, total и status указанного в задании вида.
 orders = [
@@ -42,24 +53,38 @@ orders = [
     {"id": 3, "total": 2600.0, "status": "cancelled"},
 ]
 
+# Шаг 1. Связывание: bound_orders хранит список, calculate_totals — действие.
+# Сам расчёт ещё не начался: calculate_totals ждёт вызова без аргументов.
+bound_orders, calculate_totals = bind_first(get_order_totals, orders)
 print("Суммы заказов:")
-print(get_order_totals(orders))
+print(calculate_totals())  # Шаг 2. Запуск действия и получение результата.
 
-print("\nЗаказ с id=2:")
-print(find_order_by_id(orders, 2))
+# Отложенный поиск. Сначала связываем список; by_id пока ждёт номер заказа.
+search_orders, by_id = bind_first(find_order_by_id, orders)
+# Теперь связываем id: existing_id = 2, find_existing — действие без аргументов.
+existing_id, find_existing = bind_first(by_id, 2)
+# Отдельное действие для id=99. Ни один поиск пока не выполнялся.
+missing_id, find_missing = bind_first(by_id, 99)
 
-print("\nЗаказ с id=99:")
-print(find_order_by_id(orders, 99))
+print(f"\nЗаказ с id={existing_id}:")
+print(find_existing())  # Здесь запускается поиск.
+
+print(f"\nЗаказ с id={missing_id}:")
+print(find_missing())  # Запуск второго поиска: результат None.
 
 print("\nСумма отсутствующего заказа:")
-missing_order = OptionalBox(find_order_by_id(orders, 99))
-print(missing_order.map(lambda order: order["total"]).value)
+# Здесь поиск выполняется снова; missing_order — уже готовая коробка с None.
+missing_order = OptionalBox(find_missing())
+# Отложенный map: bound_func — преобразование, read_total — действие его запуска.
+# Связываем функцию чтения total, но сам метод map ещё не вызываем.
+bound_func, read_total = bind_first(missing_order.map, lambda order: order["total"])
+print(read_total().value)  # Запуск map; .value извлекает None из новой коробки.
 
 
 # Уровень 4. Законы функтора проверяем для значения и для None.
 identity = lambda value: value  # Возвращает значение без изменений.
-f = lambda value: value + 10
-g = lambda value: value * 2
+f = lambda value: value + 10  # Первое преобразование в законе композиции.
+g = lambda value: value * 2  # Второе преобразование, выполняемое после f.
 
 for box in (OptionalBox(100), OptionalBox(None)):
     # Тождество: map(identity) даёт коробку с тем же содержимым.
@@ -77,6 +102,8 @@ assert get_order_totals([]) == []
 assert find_order_by_id([], 1) is None
 assert find_order_by_id(orders, 99) is None
 assert OptionalBox(0).map(f) == OptionalBox(10)
+bound_number, increment = bind_first(lambda value: value + 1, 0)
+assert bound_number == 0 and increment() == 1
 
 
 # Рефлексия:
@@ -87,3 +114,5 @@ assert OptionalBox(0).map(f) == OptionalBox(10)
 # Для закона композиции рассматриваем функции, не возвращающие None:
 # здесь None означает отсутствие значения, а не обычное содержимое коробки.
 # frozen=True защищает поле value, но не замораживает вложенные списки и словари.
+# bind_first сохраняет аргумент и действие; вызов действия запускает вычисление.
+# Кортеж сам ничего не откладывает — запуск откладывается благодаря partial.
